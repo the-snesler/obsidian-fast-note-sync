@@ -3,7 +3,7 @@ import { App, Modal, setIcon, ButtonComponent, setTooltip } from "obsidian";
 import { ConfirmModal } from "./confirm-modal";
 import { ShareModal } from "./share-modal";
 import { showSyncNotice, dumpError } from "../lib/utils/helpers";
-import { HttpApiService, ShareListItem } from "../lib/api/http_api_service";
+import { HttpApiService, ShareListItem, ShareResType } from "../lib/api/http_api_service";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
 
@@ -14,6 +14,31 @@ function formatExpiresAt(iso?: string): string {
     if (isNaN(ts) || ts <= 0) return $("ui.share.expire.never");
     return new Date(ts).toLocaleString();
 }
+
+// 分享资源类型：旧版服务端不返回 resType，按笔记处理
+// Share resource type: older servers don't return resType, treat as note
+function getResType(item: ShareListItem): ShareResType {
+    return item.resType || "note";
+}
+
+// 分享资源路径：优先使用新字段 path，旧版服务端回退到 notePath
+// Share resource path: prefer the new `path` field, fall back to notePath on older servers
+function getResPath(item: ShareListItem): string {
+    return item.path || item.notePath || "";
+}
+
+// 传给分享接口的 type：笔记不传，保持旧请求格式
+// `type` passed to share APIs: omitted for notes to keep the legacy request shape
+function getRequestType(item: ShareListItem): ShareResType | undefined {
+    const resType = getResType(item);
+    return resType === "note" ? undefined : resType;
+}
+
+const RES_TYPE_ICONS: Record<ShareResType, string> = {
+    note: "file-text",
+    file: "file",
+    folder: "folder",
+};
 
 export class ShareManageModal extends Modal {
     private plugin: FastSync;
@@ -139,23 +164,30 @@ export class ShareManageModal extends Modal {
         const leftDiv = itemDiv.createDiv();
         leftDiv.addClass("fns-flex", "fns-items-center", "fns-gap-8", "fns-overflow-hidden", "fns-flex-1");
 
+        const resType = getResType(item);
+        const resPath = getResPath(item);
+        const isFolder = resType === "folder";
+
         const iconDiv = leftDiv.createDiv();
-        setIcon(iconDiv, "file-text");
+        setIcon(iconDiv, RES_TYPE_ICONS[resType] || "file-text");
+        if (isFolder) setTooltip(iconDiv, $("ui.share_manage.type_folder"));
 
         const infoDiv = leftDiv.createDiv();
         infoDiv.addClass("fns-flex", "fns-flex-col", "fns-overflow-hidden", "fns-flex-1");
 
         const nameEl = infoDiv.createDiv();
-        nameEl.innerText = item.notePath || item.title;
+        nameEl.innerText = resPath || item.title;
         nameEl.addClass("fns-font-bold", "fns-no-wrap", "fns-overflow-hidden", "fns-text-ellipsis");
-        nameEl.title = item.notePath || item.title;
+        nameEl.title = resPath || item.title;
 
         const metaEl = infoDiv.createDiv();
         metaEl.addClass("fns-font-sm", "fns-muted-text");
         const isCancelled = item.status === 2;
         const statusText = isCancelled ? $("ui.share_manage.status_cancelled") : $("ui.share_manage.status_active");
         const pwdText = item.isPassword ? $("ui.share_manage.has_password") : $("ui.share_manage.no_password");
-        metaEl.innerText = `${statusText}  |  ${pwdText}  |  ${$("ui.share.expire.current")}: ${formatExpiresAt(item.expiresAt)}`;
+        const metaParts = [statusText, pwdText, `${$("ui.share.expire.current")}: ${formatExpiresAt(item.expiresAt)}`];
+        if (isFolder) metaParts.unshift($("ui.share_manage.type_folder"));
+        metaEl.innerText = metaParts.join("  |  ");
 
         const rightDiv = itemDiv.createDiv();
         rightDiv.addClass("fns-flex", "fns-gap-5");
@@ -175,7 +207,7 @@ export class ShareManageModal extends Modal {
             .setDisabled(isCancelled);
         setTooltip(editBtn.buttonEl, $("ui.share_manage.edit"));
         editBtn.onClick(() => {
-            new ShareModal(this.app, this.plugin, item.notePath).open();
+            new ShareModal(this.app, this.plugin, resPath, getRequestType(item)).open();
         });
 
         const cancelBtn = new ButtonComponent(rightDiv)
@@ -198,10 +230,15 @@ export class ShareManageModal extends Modal {
     }
 
     private async cancelItem(item: ShareListItem) {
-        const success = await this.api.cancelShare(item.notePath);
+        const resPath = getResPath(item);
+        const success = await this.api.cancelShare(resPath, getRequestType(item));
         if (success) {
             showSyncNotice($("ui.share.cancel_success"));
-            void this.plugin.shareIndicatorManager?.removeSharedPath(item.notePath);
+            if (getResType(item) === "folder") {
+                void this.plugin.shareIndicatorManager?.removeSharedFolderPath(resPath);
+            } else {
+                void this.plugin.shareIndicatorManager?.removeSharedPath(resPath);
+            }
             this.page = 1;
             await this.loadData();
         }

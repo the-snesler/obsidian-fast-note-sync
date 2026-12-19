@@ -3593,6 +3593,14 @@ body .suggestion-container {
   text-overflow: ellipsis;
 }
 
+/* 文件夹分享说明 / Folder share hint */
+.fns-share-folder-hint {
+  font-size: 0.85em;
+  color: var(--text-muted);
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+
 /* 卡片样式 / Card Styles */
 .fns-share-card {
   background-color: var(--background-secondary);

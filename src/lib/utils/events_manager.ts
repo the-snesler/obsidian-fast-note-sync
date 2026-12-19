@@ -357,6 +357,20 @@ export class EventManager {
   }
 
   private watchFileMenu = (menu: Menu, file: TAbstractFile) => {
+    // 文件夹（不含 vault 根目录）：分享文件夹 / Folders (excluding the vault root): share folder
+    if (file instanceof TFolder) {
+      if (file.isRoot()) return
+      menu.addItem((item: MenuItem) => {
+        item
+          .setTitle($("ui.share.folder_title"))
+          .setIcon("share-2")
+          .onClick(() => {
+            new ShareModal(this.plugin.app, this.plugin, file.path, "folder").open()
+          })
+      })
+      return
+    }
+
     if (!(file instanceof TFile) || !file.path.endsWith(".md")) return
 
     menu.addItem((item: MenuItem) => {

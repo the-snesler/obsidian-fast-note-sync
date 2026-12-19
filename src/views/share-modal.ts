@@ -3,6 +3,7 @@ import type FastSync from "../main";
 import { $ } from "../i18n/lang";
 import { showSyncNotice } from "../lib/utils/helpers";
 import { ConfirmModal } from "./confirm-modal";
+import type { ShareInfo, ShareResType } from "../lib/api/http_api_service";
 
 // 过期选项对应的秒数（1 天 / 7 天 / 30 天），"never" 表示永久，"keep" 表示编辑时保持现有有效期不变
 const EXPIRE_DURATIONS: Record<string, number> = {
@@ -14,8 +15,11 @@ const EXPIRE_DURATIONS: Record<string, number> = {
 export class ShareModal extends Modal {
     private plugin: FastSync;
     private path: string;
+    // 分享资源类型，未指定时按笔记处理（请求中不携带 type，保持旧行为）
+    // Share resource type; when omitted the resource is treated as a note (no `type` sent, legacy behaviour)
+    private resType?: ShareResType;
     private loading: boolean = false;
-    private shareData: { id: number, token: string, isPassword?: boolean, shortLink?: string, baseUrl?: string, expiresAt?: string } | null = null;
+    private shareData: ShareInfo | null = null;
 
     // 密码状态相关
     private isPasswordVisible: boolean = false;
@@ -27,10 +31,31 @@ export class ShareModal extends Modal {
     private expireEditValue: string = "keep";
     private isExpireDirty: boolean = false;
 
-    constructor(app: App, plugin: FastSync, path: string) {
+    constructor(app: App, plugin: FastSync, path: string, resType?: ShareResType) {
         super(app);
         this.plugin = plugin;
         this.path = path;
+        this.resType = resType;
+    }
+
+    private get isFolder(): boolean {
+        return this.resType === "folder";
+    }
+
+    private addSharedIndicator() {
+        if (this.isFolder) {
+            void this.plugin.shareIndicatorManager?.addSharedFolderPath(this.path);
+        } else {
+            void this.plugin.shareIndicatorManager?.addSharedPath(this.path);
+        }
+    }
+
+    private removeSharedIndicator() {
+        if (this.isFolder) {
+            void this.plugin.shareIndicatorManager?.removeSharedFolderPath(this.path);
+        } else {
+            void this.plugin.shareIndicatorManager?.removeSharedPath(this.path);
+        }
     }
 
     onOpen() {
@@ -44,7 +69,7 @@ export class ShareModal extends Modal {
         }
         this.loading = true;
         this.render();
-        const res = await this.plugin.api.getShare(this.path);
+        const res = await this.plugin.api.getShare(this.path, this.resType);
         this.shareData = res;
         this.loading = false;
         this.isPasswordDirty = false;
@@ -89,16 +114,21 @@ export class ShareModal extends Modal {
         const headerContainer = this.titleEl.createDiv("fns-share-header-group");
         const titleIcon = headerContainer.createSpan("fns-share-title-icon");
         setIcon(titleIcon, "share-2");
-        headerContainer.createSpan({ text: $("ui.share.title") });
+        headerContainer.createSpan({ text: this.isFolder ? $("ui.share.folder_title") : $("ui.share.title") });
 
         const container = contentEl.createDiv("fns-share-container");
 
         // File Badge
         const fileBadge = container.createDiv("fns-file-badge");
         const fileIcon = fileBadge.createSpan("fns-file-icon");
-        setIcon(fileIcon, "file-text");
+        setIcon(fileIcon, this.isFolder ? "folder" : "file-text");
         fileBadge.createSpan({ text: this.path.split("/").pop() || this.path });
         setTooltip(fileBadge, this.path);
+
+        // 文件夹分享说明 / Folder share hint
+        if (this.isFolder) {
+            container.createDiv({ text: $("ui.share.folder_hint"), cls: "fns-share-folder-hint" });
+        }
 
         // offline check
         if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
@@ -130,7 +160,7 @@ export class ShareModal extends Modal {
         const emptyIcon = emptyState.createDiv("fns-empty-icon");
         setIcon(emptyIcon, "share-2");
 
-        emptyState.createDiv({ text: $("ui.share.not_shared_yet"), cls: "fns-empty-text" });
+        emptyState.createDiv({ text: this.isFolder ? $("ui.share.folder_not_shared_yet") : $("ui.share.not_shared_yet"), cls: "fns-empty-text" });
 
         // 过期时间选择（创建前）
         const expireGroup = emptyState.createDiv("fns-share-expire-select-group");
@@ -158,12 +188,12 @@ export class ShareModal extends Modal {
                 this.loading = true;
                 this.render();
                 const expireAt = this.resolveExpireAt(this.expireCreateValue);
-                const res = await this.plugin.api.createShare(this.path, expireAt);
+                const res = await this.plugin.api.createShare(this.path, expireAt, this.resType);
                 this.loading = false;
                 if (res) {
                     this.shareData = res;
                     showSyncNotice($("ui.share.success"));
-                    void this.plugin.shareIndicatorManager?.addSharedPath(this.path);
+                    this.addSharedIndicator();
                 }
                 this.render();
             });
@@ -260,7 +290,7 @@ export class ShareModal extends Modal {
             this.loading = true;
             this.render();
             const expireAt = this.resolveExpireAt(this.expireEditValue, this.shareData?.expiresAt);
-            const success = await this.plugin.api.updateSharePassword(this.path, this.passwordValue, expireAt);
+            const success = await this.plugin.api.updateSharePassword(this.path, this.passwordValue, expireAt, this.resType);
             this.loading = false;
             if (success) {
                 showSyncNotice($("ui.common.saveSuccess"));
@@ -362,7 +392,7 @@ export class ShareModal extends Modal {
             refreshBtn.buttonEl.addClass("fns-share-icon-btn");
             refreshBtn.onClick(async () => {
                 refreshBtn.setDisabled(true);
-                const newShortLink = await this.plugin.api.createShortLink(this.path, true, shareUrl);
+                const newShortLink = await this.plugin.api.createShortLink(this.path, true, shareUrl, this.resType);
                 if (newShortLink) {
                     this.shareData!.shortLink = newShortLink;
                     this.render();
@@ -388,7 +418,7 @@ export class ShareModal extends Modal {
             createShortBtn.onClick(async () => {
                 this.loading = true;
                 this.render();
-                const shortLink = await this.plugin.api.createShortLink(this.path, false, shareUrl);
+                const shortLink = await this.plugin.api.createShortLink(this.path, false, shareUrl, this.resType);
                 this.loading = false;
                 if (shortLink) {
                     this.shareData!.shortLink = shortLink;
@@ -409,7 +439,7 @@ export class ShareModal extends Modal {
             .onClick(async () => {
                 this.loading = true;
                 this.render();
-                const success = await this.plugin.api.cancelShare(this.path);
+                const success = await this.plugin.api.cancelShare(this.path, this.resType);
                 this.loading = false;
                 if (success) {
                     this.shareData = null;
@@ -417,7 +447,7 @@ export class ShareModal extends Modal {
                     this.isPasswordVisible = false;
                     this.isPasswordDirty = false;
                     showSyncNotice($("ui.share.cancel_success"));
-                    void this.plugin.shareIndicatorManager?.removeSharedPath(this.path);
+                    this.removeSharedIndicator();
                 }
                 this.render();
             });
