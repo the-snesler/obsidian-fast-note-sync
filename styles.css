@@ -3360,6 +3360,15 @@ body .suggestion-container {
   opacity: 0.85;
 }
 
+/* 分享文件夹本身（区别于仅包含分享笔记的上级文件夹）/ The shared folder itself (vs. ancestors of shared notes) */
+.nav-folder-title[data-fns-shared-folder=true] .nav-folder-title-content {
+  font-weight: var(--font-semibold);
+}
+
+.nav-folder-title[data-fns-shared-folder=true] .nav-folder-title-content::before {
+  opacity: 1;
+}
+
 /* Filter styles (moved from dynamic injection) */
 .fns-filter-active .nav-file:not([data-fns-shared=true]) {
   display: none;

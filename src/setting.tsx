@@ -75,6 +75,9 @@ export interface PluginSettings {
   /** 分享中的笔记路径缓存（vault-relative 格式）
    * Cache of actively shared note paths (vault-relative format) */
   sharedPaths: string[]
+  /** 分享中的文件夹路径缓存（vault-relative 格式）
+   * Cache of actively shared folder paths (vault-relative format) */
+  sharedFolderPaths: string[]
   /** 是否显示分享图标（原生文件管理器 & Notebook Navigator）
    * Whether to show share icon (native file explorer & Notebook Navigator) */
   showShareIcon: boolean
@@ -158,6 +161,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   networkLibrary: "requestUrl",
   autoPauseMinimized: false,
   sharedPaths: [],
+  sharedFolderPaths: [],
   showShareIcon: true,
   updateSource: "github",
   mobileStatusDotPosition: "menu-bar",
