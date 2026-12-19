@@ -108,12 +108,35 @@ export interface WSClient {
     };
 }
 
+/**
+ * 分享资源类型 / Share resource type
+ * 未指定时服务端按 pathHash 依次匹配 note → file → folder
+ * When omitted the server resolves by pathHash in the order note → file → folder
+ */
+export type ShareResType = "note" | "file" | "folder";
+
+/**
+ * 分享信息（创建/查询分享接口返回）/ Share info returned by create/get share endpoints
+ */
+export interface ShareInfo {
+    id: number;
+    type?: string;
+    token: string;
+    isPassword?: boolean;
+    shortLink?: string;
+    baseUrl?: string;
+    expiresAt?: string;
+}
+
 export interface ShareListItem {
     id: number;
     uid: number;
     title: string;
     url: string;
     notePath: string;
+    // 资源类型与资源路径（旧版服务端可能不返回）/ Resource type & path (may be absent on older servers)
+    resType?: ShareResType;
+    path?: string;
     vaultName: string;
     isPassword: boolean;
     status: number;
@@ -315,11 +338,21 @@ export class HttpApiService {
                 headers: headers,
                 body: options.body,
                 throw: false
-            }).then(response => ({
-                status: response.status,
-                json: response.json as unknown,
-                finalUrl: (response as unknown as { url?: string }).url || url
-            }));
+            }).then(response => {
+                // 非 JSON 响应（如旧版服务端未知路由返回的 404 文本）时 response.json 会抛错，与 fetch 分支保持一致返回 null
+                // response.json throws on non-JSON bodies (e.g. a plain-text 404 for an unknown route on older servers); return null like the fetch branch
+                let json: unknown = null;
+                try {
+                    json = response.json as unknown;
+                } catch {
+                    // ignore
+                }
+                return {
+                    status: response.status,
+                    json,
+                    finalUrl: (response as unknown as { url?: string }).url || url
+                };
+            });
 
             if (options.signal) {
                 const timeoutPromise = new Promise<{ status: number, json: unknown, finalUrl: string }>((_, reject) => {
@@ -680,7 +713,7 @@ export class HttpApiService {
     /**
      * 创建分享链接
      */
-    async createShare(path: string, expireAt?: number): Promise<{ id: number, token: string, isPassword?: boolean, shortLink?: string, baseUrl?: string, expiresAt?: string } | null> {
+    async createShare(path: string, expireAt?: number, type?: ShareResType): Promise<ShareInfo | null> {
         const endpoint = `/api/share`;
         try {
             const { status, json } = await this.request(endpoint, {
@@ -689,7 +722,8 @@ export class HttpApiService {
                     path: path,
                     pathHash: hashContent(path),
                     vault: this.plugin.settings.vault,
-                    expireAt: expireAt || 0
+                    expireAt: expireAt || 0,
+                    ...(type ? { type } : {})
                 })
             });
 
@@ -699,7 +733,7 @@ export class HttpApiService {
                 showSyncNotice(msg);
                 return null;
             }
-            const res = json as ApiResponse<{ id: number, token: string, isPassword?: boolean, shortLink?: string, baseUrl?: string, expiresAt?: string }>;
+            const res = json as ApiResponse<ShareInfo>;
             return res.data;
         } catch (e) {
             dumpError("createShare error:", e);
@@ -711,12 +745,13 @@ export class HttpApiService {
     /**
      * 查询分享状态
      */
-    async getShare(path: string): Promise<{ id: number, token: string, isPassword?: boolean, shortLink?: string, baseUrl?: string, expiresAt?: string } | null> {
+    async getShare(path: string, type?: ShareResType): Promise<ShareInfo | null> {
         const params = new URLSearchParams({
             vault: this.plugin.settings.vault,
             path: path,
             pathHash: hashContent(path)
         });
+        if (type) params.set("type", type);
         const endpoint = `/api/share?${params.toString()}`;
         try {
             const { status, json } = await this.request(endpoint, {
@@ -726,7 +761,7 @@ export class HttpApiService {
             if (status !== 200 || !this.isSuccess(json)) {
                 return null;
             }
-            const res = json as ApiResponse<{ id: number, token: string, isPassword?: boolean, shortLink?: string, baseUrl?: string, expiresAt?: string }>;
+            const res = json as ApiResponse<ShareInfo>;
             return res.data;
         } catch (e) {
             dumpError("getShare error:", e);
@@ -737,7 +772,7 @@ export class HttpApiService {
     /**
      * 更新分享密码及有效期
      */
-    async updateSharePassword(path: string, password?: string, expireAt?: number): Promise<boolean> {
+    async updateSharePassword(path: string, password?: string, expireAt?: number, type?: ShareResType): Promise<boolean> {
         const endpoint = `/api/share/password`;
         try {
             const { status, json } = await this.request(endpoint, {
@@ -747,7 +782,8 @@ export class HttpApiService {
                     pathHash: hashContent(path),
                     vault: this.plugin.settings.vault,
                     password: password,
-                    expireAt: expireAt || 0
+                    expireAt: expireAt || 0,
+                    ...(type ? { type } : {})
                 })
             });
 
@@ -768,7 +804,7 @@ export class HttpApiService {
     /**
      * 创建或强制重新生成短链接
      */
-    async createShortLink(path: string, isForce = false, shareUrl?: string): Promise<string | null> {
+    async createShortLink(path: string, isForce = false, shareUrl?: string, type?: ShareResType): Promise<string | null> {
         const endpoint = `/api/share/short_link`;
         try {
             const body = {
@@ -777,6 +813,7 @@ export class HttpApiService {
                 vault: this.plugin.settings.vault,
                 isForce,
                 ...(shareUrl ? { url: shareUrl } : {}),
+                ...(type ? { type } : {}),
             };
             const { status, json } = await this.request(endpoint, {
                 method: "POST",
@@ -802,7 +839,7 @@ export class HttpApiService {
     /**
      * 取消分享
      */
-    async cancelShare(path: string): Promise<boolean> {
+    async cancelShare(path: string, type?: ShareResType): Promise<boolean> {
         const endpoint = `/api/share`;
         try {
             const { status, json } = await this.request(endpoint, {
@@ -810,7 +847,8 @@ export class HttpApiService {
                 body: JSON.stringify({
                     path: path,
                     pathHash: hashContent(path),
-                    vault: this.plugin.settings.vault
+                    vault: this.plugin.settings.vault,
+                    ...(type ? { type } : {})
                 })
             });
 
@@ -844,6 +882,31 @@ export class HttpApiService {
             return res.data || [];
         } catch (e) {
             dumpError("getSharePaths error:", e);
+            return null;
+        }
+    }
+
+    /**
+     * 获取当前 vault 所有分享中的文件夹路径列表（全量）
+     * Get all actively shared folder paths for the current vault (full list)
+     *
+     * 旧版服务端没有该接口：HTTP 404 或业务失败均视为"没有文件夹分享"，返回空数组；
+     * 仅网络异常时返回 null（调用方保持现有状态）。
+     * Older servers lack this endpoint: HTTP 404 or a non-success response is treated as
+     * "no folder shares" (empty array); only a network error returns null (caller keeps state).
+     */
+    async getFolderSharePaths(): Promise<string[] | null> {
+        const params = new URLSearchParams({
+            vault: this.plugin.settings.vault
+        });
+        const endpoint = `/api/folders/share-paths?${params.toString()}`;
+        try {
+            const { status, json } = await this.request(endpoint, { method: "GET" });
+            if (status !== 200 || !this.isSuccess(json)) return [];
+            const res = json as ApiResponse<string[]>;
+            return Array.isArray(res.data) ? res.data : [];
+        } catch (e) {
+            dumpError("getFolderSharePaths error:", e);
             return null;
         }
     }
