@@ -569,5 +569,6 @@ export default {
   "ui.conflict.final_title": "Resolved Conflict Content",
   "ui.conflict.use_local": "Use Local ->",
   "ui.conflict.use_remote": "Use Remote ->",
+  "ui.conflict.diff_skipped": "This file is large, so the line-by-line diff was skipped. Use the buttons above to pick the local/remote version, or edit directly in the editor on the right.",
   "ui.log.action.NoteManualMergeConflict": "Note Content Conflict",
 };
